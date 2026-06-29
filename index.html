@@ -1,0 +1,712 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#6366f1">
+    <title>Trip Expense Tracker</title>
+    <link rel="stylesheet" href="styles.css">
+    <link rel="manifest" href="manifest.json">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <h1><i class="fas fa-plane-departure"></i> TripSplit</h1>
+                <p>Expense Tracker</p>
+            </div>
+            
+            <nav class="sidebar-nav">
+                <button class="nav-btn active" data-section="dashboard">
+                    <i class="fas fa-home"></i> Dashboard
+                </button>
+                <button class="nav-btn" data-section="trips">
+                    <i class="fas fa-suitcase"></i> Trips
+                </button>
+                <button class="nav-btn" data-section="expenses">
+                    <i class="fas fa-receipt"></i> Expenses
+                </button>
+                <button class="nav-btn" data-section="friends">
+                    <i class="fas fa-users"></i> Friends
+                </button>
+                <button class="nav-btn" data-section="summary">
+                    <i class="fas fa-chart-bar"></i> Summary
+                </button>
+                <button class="nav-btn" data-section="settlement">
+                    <i class="fas fa-handshake"></i> Settlement
+                </button>
+                <button class="nav-btn" data-section="settings">
+                    <i class="fas fa-cog"></i> Settings
+                </button>
+            </nav>
+            
+            <div class="sidebar-footer">
+                <button class="backup-btn" onclick="exportData('json')">
+                    <i class="fas fa-download"></i> Backup
+                </button>
+                <button class="restore-btn" onclick="document.getElementById('restoreInput').click()">
+                    <i class="fas fa-upload"></i> Restore
+                </button>
+                <input type="file" id="restoreInput" accept=".json" style="display: none" onchange="importData(event)">
+                <button class="import-excel-btn" onclick="document.getElementById('excelImportInput').click()">
+                    <i class="fas fa-file-excel"></i> Import Excel
+                </button>
+                <input type="file" id="excelImportInput" accept=".xlsx,.xls" style="display: none" onchange="importFromExcel(event)">
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Dashboard Section -->
+            <section id="dashboard" class="section active">
+                <div class="section-header">
+                    <h2>Dashboard</h2>
+                    <div class="trip-selector">
+                        <select id="currentTripSelect" onchange="switchTrip(this.value)">
+                            <option value="">Select a Trip</option>
+                        </select>
+                        <button class="btn-primary" onclick="showModal('tripModal')">
+                            <i class="fas fa-plus"></i> New Trip
+                        </button>
+                    </div>
+                    <div class="header-actions">
+                        <select id="dashboardCurrency" onchange="renderDashboard()">
+                            <option value="trip">Trip Currency</option>
+                        </select>
+                    </div>
+                </div>
+                
+                <div id="dashboardContent" class="dashboard-content">
+                    <div class="no-trip-selected">
+                        <i class="fas fa-suitcase-rolling"></i>
+                        <h3>No Trip Selected</h3>
+                        <p>Select a trip or create a new one to get started</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Trips Section -->
+            <section id="trips" class="section">
+                <div class="section-header">
+                    <h2>Manage Trips</h2>
+                    <button class="btn-primary" onclick="showModal('tripModal')">
+                        <i class="fas fa-plus"></i> New Trip
+                    </button>
+                </div>
+                <div id="tripsList" class="trips-grid"></div>
+            </section>
+
+            <!-- Expenses Section -->
+            <section id="expenses" class="section">
+                <div class="section-header">
+                    <h2>Expenses</h2>
+                    <div class="header-actions">
+                        <div class="search-filter-bar">
+                            <input type="text" id="expenseSearch" placeholder="Search expenses..." oninput="filterExpenses()">
+                            <select id="expenseFilterCategory" onchange="filterExpenses()">
+                                <option value="">All Categories</option>
+                            </select>
+                            <select id="expenseSort" onchange="filterExpenses()">
+                                <option value="date-desc">Date (Newest)</option>
+                                <option value="date-asc">Date (Oldest)</option>
+                                <option value="amount-desc">Amount (High-Low)</option>
+                                <option value="amount-asc">Amount (Low-High)</option>
+                                <option value="category">Category</option>
+                                <option value="person">Person</option>
+                            </select>
+                        </div>
+                        <button class="btn-primary" onclick="showModal('expenseModal')">
+                            <i class="fas fa-plus"></i> Add Expense
+                        </button>
+                    </div>
+                </div>
+                <div id="expensesContent">
+                    <div class="no-trip-selected">
+                        <i class="fas fa-receipt"></i>
+                        <h3>Select a Trip First</h3>
+                        <p>Go to Dashboard and select a trip to manage expenses</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Friends Section -->
+            <section id="friends" class="section">
+                <div class="section-header">
+                    <h2>Friends</h2>
+                    <button class="btn-primary" onclick="showModal('friendModal')">
+                        <i class="fas fa-plus"></i> Add Friend
+                    </button>
+                </div>
+                <div id="friendsContent">
+                    <div class="no-trip-selected">
+                        <i class="fas fa-users"></i>
+                        <h3>Select a Trip First</h3>
+                        <p>Go to Dashboard and select a trip to manage friends</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Summary Section -->
+            <section id="summary" class="section">
+                <div class="section-header">
+                    <h2>Expense Summary</h2>
+                    <div class="export-buttons">
+                        <button class="btn-secondary" onclick="exportData('excel')">
+                            <i class="fas fa-file-excel"></i> Export Excel
+                        </button>
+                        <button class="btn-secondary" onclick="exportData('pdf')">
+                            <i class="fas fa-file-pdf"></i> Export PDF
+                        </button>
+                        <button class="btn-secondary" onclick="printSummary()">
+                            <i class="fas fa-print"></i> Print
+                        </button>
+                    </div>
+                </div>
+                <div id="summaryContent">
+                    <div class="no-trip-selected">
+                        <i class="fas fa-chart-pie"></i>
+                        <h3>Select a Trip First</h3>
+                        <p>Go to Dashboard and select a trip to view summary</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Settlement Section -->
+            <section id="settlement" class="section">
+                <div class="section-header">
+                    <h2>Settlement</h2>
+                    <div class="header-actions">
+                        <select id="settlementCurrency" onchange="renderSettlement()">
+                            <option value="trip">Trip Currency</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="settlementContent">
+                    <div class="no-trip-selected">
+                        <i class="fas fa-handshake"></i>
+                        <h3>Select a Trip First</h3>
+                        <p>Go to Dashboard and select a trip to view settlements</p>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Settings Section -->
+            <section id="settings" class="section">
+                <div class="section-header">
+                    <h2>Settings</h2>
+                </div>
+                <div class="settings-container">
+                    <div class="settings-card">
+                        <h3><i class="fas fa-coins"></i> Currency Settings</h3>
+                        <div class="form-group">
+                            <label>Local Currency (Nepali)</label>
+                            <select id="localCurrency" onchange="saveSettings()">
+                                <option value="NPR">NPR - Nepali Rupee</option>
+                            </select>
+                        </div>
+                        <div class="form-group">
+                            <label>Available Currencies</label>
+                            <div id="currenciesList" class="currencies-list"></div>
+                        </div>
+                        <button class="btn-primary" onclick="showModal('currencyModal')">
+                            <i class="fas fa-plus"></i> Add Custom Currency
+                        </button>
+                    </div>
+                    
+                    <div class="settings-card">
+                        <h3><i class="fas fa-exchange-alt"></i> Exchange Rates</h3>
+                        <div id="exchangeRatesList" class="exchange-rates-list"></div>
+                    </div>
+                    
+                    <div class="settings-card">
+                        <h3><i class="fas fa-tags"></i> Categories</h3>
+                        <div id="categoriesList" class="categories-list"></div>
+                        <button class="btn-primary" onclick="showModal('categoryModal')">
+                            <i class="fas fa-plus"></i> Add Category
+                        </button>
+                    </div>
+                    
+                    <div class="settings-card">
+                        <h3><i class="fas fa-copy"></i> Expense Templates</h3>
+                        <div id="templatesList" class="templates-list"></div>
+                        <button class="btn-primary" onclick="showModal('templateModal')">
+                            <i class="fas fa-plus"></i> Add Template
+                        </button>
+                    </div>
+                    
+                    <div class="settings-card">
+                        <h3><i class="fas fa-database"></i> Data Management</h3>
+                        <button class="btn-primary" onclick="exportData('json')">
+                            <i class="fas fa-download"></i> Export JSON Backup
+                        </button>
+                        <button class="btn-secondary" onclick="document.getElementById('restoreInput').click()">
+                            <i class="fas fa-upload"></i> Import JSON Backup
+                        </button>
+                        <button class="btn-danger" onclick="clearAllData()">
+                            <i class="fas fa-trash"></i> Clear All Data
+                        </button>
+                    </div>
+                </div>
+            </section>
+        </main>
+        
+        <!-- Mobile Bottom Navigation -->
+        <nav class="mobile-nav">
+            <button class="mobile-nav-item active" data-section="dashboard">
+                <i class="fas fa-home"></i>
+                <span>Home</span>
+            </button>
+            <button class="mobile-nav-item" data-section="expenses">
+                <i class="fas fa-receipt"></i>
+                <span>Expenses</span>
+            </button>
+            <button class="mobile-nav-item mobile-add-btn" id="mobileQuickAddBtn">
+                <i class="fas fa-plus"></i>
+            </button>
+            <button class="mobile-nav-item" data-section="summary">
+                <i class="fas fa-chart-bar"></i>
+                <span>Summary</span>
+            </button>
+            <button class="mobile-nav-item" data-section="settlement">
+                <i class="fas fa-handshake"></i>
+                <span>Settle</span>
+            </button>
+        </nav>
+    </div>
+
+    <!-- Trip Modal -->
+    <div id="tripModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Create New Trip</h3>
+                <button class="close-btn" onclick="hideModal('tripModal')">&times;</button>
+            </div>
+            <form id="tripForm" onsubmit="saveTrip(event)">
+                <div class="form-group">
+                    <label>Trip Name</label>
+                    <input type="text" id="tripName" required placeholder="e.g., Bali Trip 2024">
+                </div>
+                <div class="form-group">
+                    <label>Destination</label>
+                    <input type="text" id="tripDestination" required placeholder="e.g., Bali, Indonesia">
+                </div>
+                <div class="form-group">
+                    <label>Start Date</label>
+                    <input type="date" id="tripStartDate" required>
+                </div>
+                <div class="form-group">
+                    <label>End Date</label>
+                    <input type="date" id="tripEndDate" required>
+                </div>
+                <div class="form-group">
+                    <label>Default Currency</label>
+                    <select id="tripCurrency" required>
+                        <option value="USD">USD - US Dollar</option>
+                        <option value="INR">INR - Indian Rupee</option>
+                        <option value="NPR">NPR - Nepali Rupee</option>
+                    </select>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-secondary" onclick="hideModal('tripModal')">Cancel</button>
+                    <button type="submit" class="btn-primary">Create Trip</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Friend Modal -->
+    <div id="friendModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Add Friend</h3>
+                <button class="close-btn" onclick="hideModal('friendModal')">&times;</button>
+            </div>
+            <form id="friendForm" onsubmit="saveFriend(event)">
+                <div class="form-group">
+                    <label>Quick Add (comma-separated names)</label>
+                    <input type="text" id="quickFriendNames" placeholder="e.g., John, Jane, Bob" oninput="toggleFriendFormMode()">
+                    <small style="color: var(--secondary);">Enter multiple names separated by commas to add friends quickly</small>
+                </div>
+                <div id="singleFriendForm">
+                    <div class="form-group">
+                        <label>Name</label>
+                        <input type="text" id="friendName" required placeholder="Friend's name">
+                    </div>
+                    <div class="form-group">
+                        <label>Email (Optional)</label>
+                        <input type="email" id="friendEmail" placeholder="Friend's email">
+                    </div>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-secondary" onclick="hideModal('friendModal')">Cancel</button>
+                    <button type="submit" class="btn-primary">Add Friend(s)</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Expense Modal -->
+    <div id="expenseModal" class="modal">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h3>Add Expense</h3>
+                <button class="close-btn" onclick="hideModal('expenseModal')">&times;</button>
+            </div>
+            <form id="expenseForm" onsubmit="saveExpense(event)">
+                <div class="expense-presets">
+                    <button type="button" class="preset-expense-btn" onclick="applyExpensePreset('lunch')">🍕 Lunch</button>
+                    <button type="button" class="preset-expense-btn" onclick="applyExpensePreset('taxi')">🚕 Taxi</button>
+                    <button type="button" class="preset-expense-btn" onclick="applyExpensePreset('hotel')">🏨 Hotel</button>
+                    <button type="button" class="preset-expense-btn" onclick="applyExpensePreset('coffee')">☕ Coffee</button>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Description</label>
+                        <input type="text" id="expenseDescription" required placeholder="e.g., Dinner at restaurant" list="expenseSuggestions" oninput="showExpenseSuggestions()">
+                        <datalist id="expenseSuggestions"></datalist>
+                    </div>
+                    <div class="form-group">
+                        <label>Amount</label>
+                        <div class="amount-input-group">
+                            <input type="number" id="expenseAmount" required step="0.01" min="0" placeholder="0.00">
+                            <div class="amount-presets">
+                                <button type="button" class="preset-btn" onclick="setAmount(10)">10</button>
+                                <button type="button" class="preset-btn" onclick="setAmount(20)">20</button>
+                                <button type="button" class="preset-btn" onclick="setAmount(50)">50</button>
+                                <button type="button" class="preset-btn" onclick="setAmount(100)">100</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Currency</label>
+                        <select id="expenseCurrency" required></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Date</label>
+                        <input type="date" id="expenseDate" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Template (Optional)</label>
+                    <select id="expenseTemplate" onchange="applyTemplate()">
+                        <option value="">Select Template</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Category</label>
+                    <select id="expenseCategory">
+                        <option value="food">Food & Dining</option>
+                        <option value="transport">Transportation</option>
+                        <option value="accommodation">Accommodation</option>
+                        <option value="activities">Activities & Entertainment</option>
+                        <option value="shopping">Shopping</option>
+                        <option value="other">Other</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Paid By</label>
+                    <select id="expensePaidBy" required></select>
+                </div>
+                <div class="form-group">
+                    <label>Receipt (Optional)</label>
+                    <input type="file" id="expenseReceipt" accept="image/*" onchange="handleReceiptUpload(event)">
+                    <div id="receiptPreview" class="receipt-preview"></div>
+                </div>
+                <div class="form-group">
+                    <label>Notes (Optional)</label>
+                    <textarea id="expenseNotes" rows="2" placeholder="Add any additional notes..."></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Split Type</label>
+                    <select id="splitType" onchange="updateSplitUI()">
+                        <option value="equal">Equal Split</option>
+                        <option value="custom">Custom Split</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Split Among <button type="button" class="btn-sm btn-secondary" onclick="selectAllFriends()">Select All</button></label>
+                    <div id="splitAmongList" class="split-among-list"></div>
+                </div>
+                <div id="customSplitSection" class="form-group" style="display: none;">
+                    <label>Custom Amounts</label>
+                    <div id="customSplitList" class="custom-split-list"></div>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-secondary" onclick="hideModal('expenseModal')">Cancel</button>
+                    <button type="submit" class="btn-primary">Add Expense</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Currency Modal -->
+    <div id="currencyModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Add Custom Currency</h3>
+                <button class="close-btn" onclick="hideModal('currencyModal')">&times;</button>
+            </div>
+            <form id="currencyForm" onsubmit="saveCustomCurrency(event)">
+                <div class="form-group">
+                    <label>Currency Code</label>
+                    <input type="text" id="currencyCode" required placeholder="e.g., EUR" maxlength="3" style="text-transform: uppercase;">
+                </div>
+                <div class="form-group">
+                    <label>Currency Name</label>
+                    <input type="text" id="currencyName" required placeholder="e.g., Euro">
+                </div>
+                <div class="form-group">
+                    <label>Symbol</label>
+                    <input type="text" id="currencySymbol" required placeholder="e.g., €">
+                </div>
+                <div class="form-group">
+                    <label>Exchange Rate to NPR</label>
+                    <input type="number" id="currencyRate" required step="0.0001" min="0" placeholder="e.g., 120.50">
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-secondary" onclick="hideModal('currencyModal')">Cancel</button>
+                    <button type="submit" class="btn-primary">Add Currency</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Edit Expense Modal -->
+    <div id="editExpenseModal" class="modal">
+        <div class="modal-content modal-large">
+            <div class="modal-header">
+                <h3>Edit Expense</h3>
+                <button class="close-btn" onclick="hideModal('editExpenseModal')">&times;</button>
+            </div>
+            <form id="editExpenseForm" onsubmit="updateExpense(event)">
+                <input type="hidden" id="editExpenseId">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Description</label>
+                        <input type="text" id="editExpenseDescription" required>
+                    </div>
+                    <div class="form-group">
+                        <label>Amount</label>
+                        <input type="number" id="editExpenseAmount" required step="0.01" min="0">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Currency</label>
+                        <select id="editExpenseCurrency" required></select>
+                    </div>
+                    <div class="form-group">
+                        <label>Date</label>
+                        <input type="date" id="editExpenseDate" required>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Category</label>
+                    <select id="editExpenseCategory">
+                        <option value="food">Food & Dining</option>
+                        <option value="transport">Transportation</option>
+                        <option value="accommodation">Accommodation</option>
+                        <option value="activities">Activities & Entertainment</option>
+                        <option value="shopping">Shopping</option>
+                        <option value="other">Other</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Paid By</label>
+                    <select id="editExpensePaidBy" required></select>
+                </div>
+                <div class="form-group">
+                    <label>Receipt (Optional)</label>
+                    <input type="file" id="editExpenseReceipt" accept="image/*" onchange="handleEditReceiptUpload(event)">
+                    <div id="editReceiptPreview" class="receipt-preview"></div>
+                </div>
+                <div class="form-group">
+                    <label>Notes (Optional)</label>
+                    <textarea id="editExpenseNotes" rows="2" placeholder="Add any additional notes..."></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Split Type</label>
+                    <select id="editSplitType" onchange="updateEditSplitUI()">
+                        <option value="equal">Equal Split</option>
+                        <option value="custom">Custom Split</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Split Among</label>
+                    <div id="editSplitAmongList" class="split-among-list"></div>
+                </div>
+                <div id="editCustomSplitSection" class="form-group" style="display: none;">
+                    <label>Custom Amounts</label>
+                    <div id="editCustomSplitList" class="custom-split-list"></div>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-secondary" onclick="hideModal('editExpenseModal')">Cancel</button>
+                    <button type="submit" class="btn-primary">Update Expense</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Category Modal -->
+    <div id="categoryModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Add Category</h3>
+                <button class="close-btn" onclick="hideModal('categoryModal')">&times;</button>
+            </div>
+            <form id="categoryForm" onsubmit="saveCategory(event)">
+                <div class="form-group">
+                    <label>Category Name</label>
+                    <input type="text" id="categoryName" required placeholder="e.g., Groceries">
+                </div>
+                <div class="form-group">
+                    <label>Icon (Optional)</label>
+                    <select id="categoryIcon">
+                        <option value="fa-utensils">🍴 Utensils</option>
+                        <option value="fa-car">🚗 Car</option>
+                        <option value="fa-bed">🛏️ Bed</option>
+                        <option value="fa-ticket">🎫 Ticket</option>
+                        <option value="fa-shopping-bag">🛍️ Shopping</option>
+                        <option value="fa-glass-cheers">🥂 Drinks</option>
+                        <option value="fa-plane">✈️ Travel</option>
+                        <option value="fa-heart">❤️ Other</option>
+                    </select>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-secondary" onclick="hideModal('categoryModal')">Cancel</button>
+                    <button type="submit" class="btn-primary">Add Category</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Template Modal -->
+    <div id="templateModal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Add Expense Template</h3>
+                <button class="close-btn" onclick="hideModal('templateModal')">&times;</button>
+            </div>
+            <form id="templateForm" onsubmit="saveTemplate(event)">
+                <div class="form-group">
+                    <label>Template Name</label>
+                    <input type="text" id="templateName" required placeholder="e.g., Lunch for 2">
+                </div>
+                <div class="form-group">
+                    <label>Default Amount</label>
+                    <input type="number" id="templateAmount" step="0.01" min="0" placeholder="0.00">
+                </div>
+                <div class="form-group">
+                    <label>Default Category</label>
+                    <select id="templateCategory">
+                        <option value="food">Food & Dining</option>
+                        <option value="transport">Transportation</option>
+                        <option value="accommodation">Accommodation</option>
+                        <option value="activities">Activities & Entertainment</option>
+                        <option value="shopping">Shopping</option>
+                        <option value="other">Other</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Default Split Type</label>
+                    <select id="templateSplitType">
+                        <option value="equal">Equal Split</option>
+                        <option value="custom">Custom Split</option>
+                    </select>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-secondary" onclick="hideModal('templateModal')">Cancel</button>
+                    <button type="submit" class="btn-primary">Save Template</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Quick Add FAB -->
+    <button class="quick-add-fab" onclick="showModal('expenseModal')" title="Quick Add Expense">
+        <i class="fas fa-plus"></i>
+    </button>
+
+    <!-- Mobile Quick Add Modal -->
+    <div id="mobileExpenseModal" class="modal mobile-modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>Quick Add</h3>
+                <button class="close-btn" onclick="hideModal('mobileExpenseModal')">&times;</button>
+            </div>
+            <form id="mobileExpenseForm" onsubmit="saveMobileExpense(event)">
+                <div class="form-group">
+                    <label>Amount</label>
+                    <div class="input-with-icon">
+                        <input type="number" id="mobileExpenseAmount" required step="0.01" min="0" placeholder="0.00" inputmode="decimal">
+                        <button type="button" class="icon-btn" onclick="startVoiceInput('mobileExpenseAmount')" title="Voice input">
+                            <i class="fas fa-microphone"></i>
+                        </button>
+                    </div>
+                    <div class="amount-presets">
+                        <button type="button" class="preset-btn" onclick="setMobileAmount(10)">10</button>
+                        <button type="button" class="preset-btn" onclick="setMobileAmount(20)">20</button>
+                        <button type="button" class="preset-btn" onclick="setMobileAmount(50)">50</button>
+                        <button type="button" class="preset-btn" onclick="setMobileAmount(100)">100</button>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Description</label>
+                    <div class="input-with-icon">
+                        <input type="text" id="mobileExpenseDescription" required placeholder="What was it for?" list="mobileExpenseSuggestions">
+                        <button type="button" class="icon-btn" onclick="startVoiceInput('mobileExpenseDescription')" title="Voice input">
+                            <i class="fas fa-microphone"></i>
+                        </button>
+                    </div>
+                    <datalist id="mobileExpenseSuggestions"></datalist>
+                </div>
+                <div class="form-group">
+                    <label>Category</label>
+                    <select id="mobileExpenseCategory">
+                        <option value="food">🍴 Food</option>
+                        <option value="transport">🚗 Transport</option>
+                        <option value="accommodation">🛏️ Stay</option>
+                        <option value="activities">🎫 Activities</option>
+                        <option value="shopping">🛍️ Shopping</option>
+                        <option value="other">❤️ Other</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Paid By</label>
+                    <select id="mobileExpensePaidBy" required></select>
+                </div>
+                <div class="form-group">
+                    <label>Receipt (Optional)</label>
+                    <div class="camera-upload">
+                        <input type="file" id="mobileExpenseReceipt" accept="image/*" capture="environment" onchange="handleMobileReceiptUpload(event)">
+                        <button type="button" class="camera-btn" onclick="document.getElementById('mobileExpenseReceipt').click()">
+                            <i class="fas fa-camera"></i> Take Photo
+                        </button>
+                    </div>
+                    <div id="mobileReceiptPreview" class="receipt-preview"></div>
+                </div>
+                <div class="form-group">
+                    <label>Recent Expenses</label>
+                    <div id="recentExpensesQuick" class="recent-expenses-quick"></div>
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="btn-secondary" onclick="hideModal('mobileExpenseModal')">Cancel</button>
+                    <button type="submit" class="btn-primary">Add</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
