@@ -4,6 +4,20 @@ const DB_VERSION = 1;
 const STORE_NAME = 'appState';
 
 let db;
+let editingTripId = null;
+let storageWarningShown = false;
+
+function storageError(error) {
+    console.error('Could not save data:', error);
+    if (!storageWarningShown) {
+        storageWarningShown = true;
+        alert('Could not save your data. Export a JSON backup now and check browser storage permissions or space.');
+    }
+}
+
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+}
 
 function initDB() {
     return new Promise((resolve, reject) => {
@@ -25,10 +39,16 @@ function initDB() {
 }
 
 function saveToIndexedDB(data) {
-    if (!db) return;
-    const transaction = db.transaction([STORE_NAME], 'readwrite');
-    const store = transaction.objectStore(STORE_NAME);
-    store.put(data, 'state');
+    if (!db) {
+        try { localStorage.setItem('tripExpenseTracker', JSON.stringify(data)); }
+        catch (error) { storageError(error); }
+        return;
+    }
+    try {
+        const transaction = db.transaction([STORE_NAME], 'readwrite');
+        transaction.objectStore(STORE_NAME).put(data, 'state');
+        transaction.onabort = transaction.onerror = () => storageError(transaction.error);
+    } catch (error) { storageError(error); }
 }
 
 function loadFromIndexedDB() {
@@ -83,7 +103,7 @@ let smartDefaults = {
 function loadSmartDefaults() {
     const saved = localStorage.getItem('tripExpenseTrackerSmartDefaults');
     if (saved) {
-        smartDefaults = JSON.parse(saved);
+        try { smartDefaults = JSON.parse(saved); } catch (error) { console.error('Invalid saved preferences', error); }
     }
 }
 
@@ -220,6 +240,7 @@ function showModal(modalId) {
 }
 
 function hideModal(modalId) {
+    if (modalId === 'tripModal') editingTripId = null;
     document.getElementById(modalId).classList.remove('active');
     const form = document.getElementById(modalId).querySelector('form');
     if (form) {
@@ -271,6 +292,7 @@ function setDefaultDates() {
 
 // Render Functions
 function renderAll() {
+    populateTripCurrencies();
     renderTripSelector();
     renderTripsList();
     renderDashboard();
@@ -285,6 +307,19 @@ function renderAll() {
     populateTemplateSelect();
     populateSettlementCurrencySelect();
     populateDashboardCurrencySelect();
+}
+
+function populateTripCurrencies() {
+    const select = document.getElementById('tripCurrency');
+    const selected = select.value;
+    select.innerHTML = '';
+    Object.entries(appState.currencies).forEach(([code, currency]) => {
+        const option = document.createElement('option');
+        option.value = code;
+        option.textContent = `${code} - ${currency.name}`;
+        select.appendChild(option);
+    });
+    if (appState.currencies[selected]) select.value = selected;
 }
 
 function renderTripSelector() {
@@ -330,12 +365,12 @@ function renderTripsList() {
         card.innerHTML = `
             <div class="trip-card-header">
                 <div>
-                    <div class="trip-card-title">${trip.name}</div>
-                    <div class="trip-card-destination">${trip.destination}</div>
+                    <div class="trip-card-title">${escapeHtml(trip.name)}</div>
+                    <div class="trip-card-destination">${escapeHtml(trip.destination)}</div>
                 </div>
                 <div class="trip-card-actions">
-                    <button onclick="editTrip('${trip.id}')"><i class="fas fa-edit"></i></button>
-                    <button class="delete" onclick="deleteTrip('${trip.id}')"><i class="fas fa-trash"></i></button>
+                    <button onclick="editTrip('${escapeHtml(trip.id)}')"><i class="fas fa-edit"></i></button>
+                    <button class="delete" onclick="deleteTrip('${escapeHtml(trip.id)}')"><i class="fas fa-trash"></i></button>
                 </div>
             </div>
             <div class="trip-card-dates">
@@ -344,7 +379,7 @@ function renderTripsList() {
             <div class="trip-card-stats">
                 <div class="trip-card-stat"><strong>${trip.friends.length}</strong> Friends</div>
                 <div class="trip-card-stat"><strong>${trip.expenses.length}</strong> Expenses</div>
-                <div class="trip-card-stat"><strong>${formatCurrency(total, trip.currency)}</strong> Total</div>
+                <div class="trip-card-stat"><strong>${escapeHtml(formatCurrency(total / appState.currencies[trip.currency].rate, trip.currency))}</strong> Total</div>
             </div>
         `;
         container.appendChild(card);
@@ -389,12 +424,12 @@ function renderDashboard() {
     container.innerHTML = `
         <div class="stat-card">
             <h3>Total Expenses</h3>
-            <div class="value">${formatCurrency(totalInTargetCurrency, targetCurrency)}</div>
+            <div class="value">${escapeHtml(formatCurrency(totalInTargetCurrency, targetCurrency))}</div>
             <div class="subtext">${trip.expenses.length} expenses</div>
         </div>
         <div class="stat-card">
             <h3>Per Person</h3>
-            <div class="value">${formatCurrency(perPerson, targetCurrency)}</div>
+            <div class="value">${escapeHtml(formatCurrency(perPerson, targetCurrency))}</div>
             <div class="subtext">${trip.friends.length} friends</div>
         </div>
         <div class="stat-card">
@@ -404,8 +439,8 @@ function renderDashboard() {
         </div>
         <div class="stat-card">
             <h3>Top Category</h3>
-            <div class="value">${getTopCategory(expensesByCategory)}</div>
-            <div class="subtext">${formatCurrency(topCategoryAmountInTargetCurrency, targetCurrency)}</div>
+            <div class="value">${escapeHtml(getTopCategory(expensesByCategory))}</div>
+            <div class="subtext">${escapeHtml(formatCurrency(topCategoryAmountInTargetCurrency, targetCurrency))}</div>
         </div>
     `;
 }
@@ -448,10 +483,10 @@ function renderExpenses() {
         item.className = 'expense-item';
         
         let metaHtml = `
-            <span class="category-badge category-${expense.category}">${category ? category.name : expense.category}</span>
-            <span><i class="fas fa-user"></i> ${paidBy ? paidBy.name : 'Unknown'}</span>
+            <span class="category-badge category-${escapeHtml(expense.category)}">${escapeHtml(category ? category.name : expense.category)}</span>
+            <span><i class="fas fa-user"></i> ${escapeHtml(paidBy ? paidBy.name : 'Unknown')}</span>
             <span><i class="fas fa-calendar"></i> ${formatDate(expense.date)}</span>
-            <span><i class="fas fa-users"></i> Split ${expense.splitType}</span>
+            <span><i class="fas fa-users"></i> Split ${escapeHtml(expense.splitType)}</span>
         `;
         
         if (expense.receipt) {
@@ -464,19 +499,19 @@ function renderExpenses() {
         
         item.innerHTML = `
             <div class="expense-info">
-                <div class="expense-description">${expense.description}</div>
+                <div class="expense-description">${escapeHtml(expense.description)}</div>
                 <div class="expense-meta">${metaHtml}</div>
-                ${expense.notes ? `<div class="expense-notes">${expense.notes}</div>` : ''}
+                ${expense.notes ? `<div class="expense-notes">${escapeHtml(expense.notes)}</div>` : ''}
             </div>
-            <div class="expense-amount">${formatCurrency(expense.amount, expense.currency)}</div>
+            <div class="expense-amount">${escapeHtml(formatCurrency(expense.amount, expense.currency))}</div>
             <div class="expense-actions">
-                <button class="btn-sm btn-secondary" onclick="duplicateExpense('${expense.id}')" title="Duplicate">
+                <button class="btn-sm btn-secondary" onclick="duplicateExpense('${escapeHtml(expense.id)}')" title="Duplicate">
                     <i class="fas fa-copy"></i>
                 </button>
-                <button class="btn-sm btn-secondary" onclick="editExpense('${expense.id}')">
+                <button class="btn-sm btn-secondary" onclick="editExpense('${escapeHtml(expense.id)}')">
                     <i class="fas fa-edit"></i>
                 </button>
-                <button class="btn-sm btn-danger" onclick="deleteExpense('${expense.id}')">
+                <button class="btn-sm btn-danger" onclick="deleteExpense('${escapeHtml(expense.id)}')">
                     <i class="fas fa-trash"></i>
                 </button>
             </div>
@@ -558,7 +593,7 @@ function renderFriends() {
         <div class="trip-info-banner">
             <div class="trip-info-item">
                 <i class="fas fa-suitcase"></i>
-                <span><strong>${trip.name}</strong> (${trip.destination})</span>
+                <span><strong>${escapeHtml(trip.name)}</strong> (${escapeHtml(trip.destination)})</span>
             </div>
             <div class="trip-info-item">
                 <i class="fas fa-users"></i>
@@ -592,17 +627,17 @@ function renderFriends() {
         const totalPaid = friendExpenses.reduce((sum, e) => sum + convertToNPR(e.amount, e.currency), 0);
         
         card.innerHTML = `
-            <div class="friend-avatar">${friend.name.charAt(0).toUpperCase()}</div>
+            <div class="friend-avatar">${escapeHtml(friend.name.charAt(0).toUpperCase())}</div>
             <div class="friend-info">
-                <div class="friend-name">${friend.name}</div>
-                <div class="friend-email">${friend.email || 'No email'}</div>
+                <div class="friend-name">${escapeHtml(friend.name)}</div>
+                <div class="friend-email">${escapeHtml(friend.email || 'No email')}</div>
                 <div class="friend-stats">
                     <span class="friend-stat"><i class="fas fa-receipt"></i> ${friendExpenses.length} expenses</span>
-                    <span class="friend-stat"><i class="fas fa-coins"></i> ${formatCurrency(totalPaid, trip.currency)}</span>
+                    <span class="friend-stat"><i class="fas fa-coins"></i> ${escapeHtml(formatCurrency(totalPaid / appState.currencies[trip.currency].rate, trip.currency))}</span>
                 </div>
             </div>
             <div class="friend-actions">
-                <button onclick="deleteFriend('${friend.id}')" title="Remove friend">
+                <button onclick="deleteFriend('${escapeHtml(friend.id)}')" title="Remove friend">
                     <i class="fas fa-trash"></i>
                 </button>
             </div>
@@ -654,7 +689,7 @@ function renderDaywiseSummary(dayGroups, trip) {
             <div class="day-summary">
                 <div class="day-summary-header">
                     <div class="day-summary-date">${formatDate(date)}</div>
-                    <div class="day-summary-total">${formatCurrency(dayTotalInTripCurrency, trip.currency)}</div>
+                    <div class="day-summary-total">${escapeHtml(formatCurrency(dayTotalInTripCurrency, trip.currency))}</div>
                 </div>
                 <div class="day-expenses">
                     ${expenses.map(e => {
@@ -662,14 +697,14 @@ function renderDaywiseSummary(dayGroups, trip) {
                         const amountInNPR = convertToNPR(e.amount, e.currency);
                         const amountInTripCurrency = amountInNPR / (appState.currencies[trip.currency]?.rate || 1);
                         const rate = appState.currencies[e.currency]?.rate;
-                        const rateInfo = rate ? ` (1 NPR = ${rate.toFixed(2)} ${e.currency})` : '';
+                        const rateInfo = rate ? ` (1 ${escapeHtml(e.currency)} = ${rate.toFixed(2)} NPR)` : '';
                         
                         return `
                         <div class="day-expense">
-                            <span>${e.description}</span>
+                            <span>${escapeHtml(e.description)}</span>
                             <div class="day-expense-amount">
-                                <span>${formatCurrency(e.amount, e.currency)}</span>
-                                ${e.currency !== trip.currency ? `<small class="conversion-info">≈ ${formatCurrency(amountInTripCurrency, trip.currency)}${rateInfo}</small>` : ''}
+                                <span>${escapeHtml(formatCurrency(e.amount, e.currency))}</span>
+                                ${e.currency !== trip.currency ? `<small class="conversion-info">≈ ${escapeHtml(formatCurrency(amountInTripCurrency, trip.currency))}${rateInfo}</small>` : ''}
                             </div>
                         </div>
                     `}).join('')}
@@ -736,39 +771,21 @@ function renderSettlement() {
                 displayAmount = settlement.amount / targetRate;
                 displayCurrency = targetCurrency;
                 const today = new Date().toLocaleDateString();
-                exchangeRateInfo = `Rate: 1 NPR = ${targetRate.toFixed(2)} ${targetCurrency} (as of ${today})`;
+                exchangeRateInfo = `Rate: 1 ${targetCurrency} = ${targetRate.toFixed(2)} NPR (as of ${today})`;
             }
         }
         
         const item = document.createElement('div');
         item.className = 'settlement-item';
         
-        const existingSettlement = trip.settlementHistory?.find(s => 
-            s.from === settlement.from && s.to === settlement.to && !s.completed
-        );
-        
-        const paidAmount = existingSettlement?.paidAmount || 0;
-        const remainingAmount = displayAmount - paidAmount;
-        
         item.innerHTML = `
-            <div class="settlement-from">${from ? from.name : 'Unknown'}</div>
+            <div class="settlement-from">${escapeHtml(from ? from.name : 'Unknown')}</div>
             <div class="settlement-arrow"><i class="fas fa-arrow-right"></i></div>
-            <div class="settlement-to">${to ? to.name : 'Unknown'}</div>
-            <div class="settlement-amount">
-                ${formatCurrency(displayAmount, displayCurrency)}
-                ${exchangeRateInfo ? `<small style="display: block; color: var(--gray); font-size: 0.75rem;">${exchangeRateInfo}</small>` : ''}
-                ${paidAmount > 0 ? `<small style="display: block; color: var(--secondary);">${formatCurrency(paidAmount, displayCurrency)} paid</small>` : ''}
-            </div>
-            <div class="settlement-status ${paidAmount > 0 && paidAmount < displayAmount ? 'partial' : 'pending'}">
-                ${paidAmount >= displayAmount ? 'Settled' : paidAmount > 0 ? 'Partial' : 'Pending'}
-            </div>
-            <div class="settlement-actions">
-                ${paidAmount < displayAmount ? `
-                    <button class="btn-sm btn-secondary" onclick="recordPartialPayment('${settlement.from}', '${settlement.to}', ${displayAmount}, '${displayCurrency}')">
-                        <i class="fas fa-plus"></i> Pay
-                    </button>
-                ` : ''}
-            </div>
+            <div class="settlement-to">${escapeHtml(to ? to.name : 'Unknown')}</div>
+            <div class="settlement-amount">${escapeHtml(formatCurrency(displayAmount, displayCurrency))}
+                ${exchangeRateInfo ? `<small>${escapeHtml(exchangeRateInfo)}</small>` : ''}</div>
+            <div class="settlement-status pending">Pending</div>
+            <div class="settlement-actions"><button class="btn-sm btn-secondary" onclick="recordPartialPayment('${escapeHtml(settlement.from)}', '${escapeHtml(settlement.to)}', ${displayAmount}, '${escapeHtml(displayCurrency)}')">Pay</button></div>
         `;
         list.appendChild(item);
     });
@@ -787,9 +804,9 @@ function renderCurrenciesList() {
         const item = document.createElement('div');
         item.className = 'currency-item';
         item.innerHTML = `
-            <span>${code} - ${currency.name} (${currency.symbol})</span>
+            <span>${escapeHtml(code)} - ${escapeHtml(currency.name)} (${escapeHtml(currency.symbol)})</span>
             ${code !== 'USD' && code !== 'INR' && code !== 'NPR' ? 
-                `<button onclick="deleteCurrency('${code}')"><i class="fas fa-trash"></i></button>` : ''}
+                `<button onclick="deleteCurrency('${escapeHtml(code)}')"><i class="fas fa-trash"></i></button>` : ''}
         `;
         container.appendChild(item);
     });
@@ -805,10 +822,10 @@ function renderExchangeRatesList() {
         const item = document.createElement('div');
         item.className = 'exchange-rate-item';
         item.innerHTML = `
-            <span>${code} to NPR</span>
+            <span>${escapeHtml(code)} to NPR</span>
             <div style="display: flex; align-items: center; gap: 0.5rem;">
                 <input type="number" value="${currency.rate}" step="0.0001" min="0" 
-                    onchange="updateExchangeRate('${code}', this.value)" style="width: 100px; padding: 0.5rem;">
+                    onchange="updateExchangeRate('${escapeHtml(code)}', this.value)" style="width: 100px; padding: 0.5rem;">
                 <span>रू</span>
             </div>
         `;
@@ -824,10 +841,10 @@ function renderCategories() {
         const item = document.createElement('div');
         item.className = 'category-item';
         item.innerHTML = `
-            <span><i class="fas ${category.icon}"></i> ${category.name}</span>
+            <span><i class="fas ${escapeHtml(category.icon)}"></i> ${escapeHtml(category.name)}</span>
             ${category.id !== 'food' && category.id !== 'transport' && category.id !== 'accommodation' && 
               category.id !== 'activities' && category.id !== 'shopping' && category.id !== 'other' ? 
-                `<button onclick="deleteCategory('${category.id}')"><i class="fas fa-trash"></i></button>` : ''}
+                `<button onclick="deleteCategory('${escapeHtml(category.id)}')"><i class="fas fa-trash"></i></button>` : ''}
         `;
         container.appendChild(item);
     });
@@ -846,8 +863,8 @@ function renderTemplates() {
         const item = document.createElement('div');
         item.className = 'template-item';
         item.innerHTML = `
-            <span>${template.name} (${formatCurrency(template.amount, 'USD')})</span>
-            <button onclick="deleteTemplate('${template.id}')"><i class="fas fa-trash"></i></button>
+            <span>${escapeHtml(template.name)} (${escapeHtml(formatCurrency(template.amount, 'USD'))})</span>
+            <button onclick="deleteTemplate('${escapeHtml(template.id)}')"><i class="fas fa-trash"></i></button>
         `;
         container.appendChild(item);
     });
@@ -897,7 +914,7 @@ function populateSettlementCurrencySelect() {
     
     const currentValue = select.value;
     
-    select.innerHTML = `<option value="trip" selected>Trip Currency (${trip.currency})</option>`;
+    select.innerHTML = `<option value="trip" selected>Trip Currency (${escapeHtml(trip.currency)})</option>`;
     
     Object.entries(appState.currencies).forEach(([code, currency]) => {
         if (code === trip.currency) return;
@@ -922,7 +939,7 @@ function populateDashboardCurrencySelect() {
     
     const currentValue = select.value;
     
-    select.innerHTML = `<option value="trip" selected>Trip Currency (${trip.currency})</option>`;
+    select.innerHTML = `<option value="trip" selected>Trip Currency (${escapeHtml(trip.currency)})</option>`;
     
     Object.entries(appState.currencies).forEach(([code, currency]) => {
         if (code === trip.currency) return;
@@ -942,19 +959,18 @@ function populateDashboardCurrencySelect() {
 function saveTrip(e) {
     e.preventDefault();
     
+    const existing = appState.trips.find(t => t.id === editingTripId);
     const trip = {
-        id: generateId(),
+        ...(existing || { id: generateId(), friends: [], expenses: [], settlementHistory: [] }),
         name: document.getElementById('tripName').value,
         destination: document.getElementById('tripDestination').value,
         startDate: document.getElementById('tripStartDate').value,
         endDate: document.getElementById('tripEndDate').value,
-        currency: document.getElementById('tripCurrency').value,
-        friends: [],
-        expenses: [],
-        settlementHistory: []
+        currency: document.getElementById('tripCurrency').value
     };
-    
-    appState.trips.push(trip);
+    if (trip.endDate < trip.startDate) { alert('End date must not precede start date.'); return; }
+    if (existing) Object.assign(existing, trip);
+    else appState.trips.push(trip);
     appState.currentTripId = trip.id;
     saveState();
     hideModal('tripModal');
@@ -988,8 +1004,7 @@ function editTrip(tripId) {
     document.getElementById('tripEndDate').value = trip.endDate;
     document.getElementById('tripCurrency').value = trip.currency;
     
-    // Delete old trip and create new one
-    appState.trips = appState.trips.filter(t => t.id !== tripId);
+    editingTripId = tripId;
     showModal('tripModal');
 }
 
@@ -1019,7 +1034,7 @@ function saveFriend(e) {
     const quickNames = document.getElementById('quickFriendNames').value.trim();
     const friendName = document.getElementById('friendName').value.trim();
     
-    if (quickNames && quickNames.includes(',')) {
+    if (quickNames) {
         // Quick add multiple friends
         const names = quickNames.split(',').map(name => name.trim()).filter(name => name);
         
@@ -1066,11 +1081,29 @@ function deleteFriend(friendId) {
     const trip = getCurrentTrip();
     if (!trip) return;
     
+    if (trip.expenses.some(e => e.paidBy === friendId || e.splitAmong.includes(friendId)) ||
+        (trip.settlementHistory || []).some(p => p.from === friendId || p.to === friendId)) {
+        alert('This friend is referenced by expenses or payments and cannot be removed.'); return;
+    }
     if (confirm('Are you sure you want to remove this friend?')) {
         trip.friends = trip.friends.filter(f => f.id !== friendId);
         saveState();
         renderAll();
     }
+}
+
+function validateSplit(amount, splitType, splitAmong, customSplits) {
+    if (!Number.isFinite(amount) || amount <= 0 || !splitAmong.length) {
+        alert('Enter a positive amount and select at least one participant.'); return false;
+    }
+    if (splitType === 'custom') {
+        const amounts = splitAmong.map(id => customSplits[id]);
+        if (amounts.some(n => !Number.isFinite(n) || n < 0) ||
+            Math.abs(amounts.reduce((a, b) => a + b, 0) - amount) > 0.001) {
+            alert('Custom shares must be non-negative and add up to the expense amount.'); return false;
+        }
+    }
+    return true;
 }
 
 // Expense Functions
@@ -1105,7 +1138,7 @@ function saveExpense(e) {
             splitAmong.push(friend.id);
             if (splitType === 'custom') {
                 const customInput = document.getElementById(`custom_${friend.id}`);
-                customSplits[friend.id] = parseFloat(customInput.value) || 0;
+                customSplits[friend.id] = parseFloat(customInput.value);
             }
         }
     });
@@ -1116,6 +1149,7 @@ function saveExpense(e) {
         return;
     }
     
+    if (!validateSplit(parseFloat(document.getElementById('expenseAmount').value), splitType, splitAmong, customSplits)) return;
     const description = document.getElementById('expenseDescription').value;
     const category = document.getElementById('expenseCategory').value;
     
@@ -1142,6 +1176,7 @@ function saveExpense(e) {
         notes: document.getElementById('expenseNotes').value
     };
     
+    if (!validateSplit(expense.amount, expense.splitType, expense.splitAmong, expense.customSplits)) return;
     trip.expenses.push(expense);
     appState.currentReceipt = null;
     saveState();
@@ -1221,8 +1256,8 @@ function updateSplitUI() {
         const checkbox = document.createElement('div');
         checkbox.className = 'split-checkbox';
         checkbox.innerHTML = `
-            <input type="checkbox" id="split_${friend.id}" value="${friend.id}" checked onchange="updateCustomSplitUI()">
-            <label for="split_${friend.id}">${friend.name}</label>
+            <input type="checkbox" id="split_${escapeHtml(friend.id)}" value="${escapeHtml(friend.id)}" checked onchange="updateCustomSplitUI()">
+            <label for="split_${escapeHtml(friend.id)}">${escapeHtml(friend.name)}</label>
         `;
         splitAmongList.appendChild(checkbox);
     });
@@ -1241,13 +1276,13 @@ function updateCustomSplitUI() {
     customSplitList.innerHTML = '';
     
     trip.friends.forEach(friend => {
-        const checkbox = document.getElementById(`split_${friend.id}`);
+        const checkbox = document.getElementById(`split_${escapeHtml(friend.id)}`);
         if (checkbox && checkbox.checked) {
             const item = document.createElement('div');
             item.className = 'custom-split-item';
             item.innerHTML = `
-                <label>${friend.name}</label>
-                <input type="number" id="custom_${friend.id}" step="0.01" min="0" placeholder="0.00">
+                <label>${escapeHtml(friend.name)}</label>
+                <input type="number" id="custom_${escapeHtml(friend.id)}" step="0.01" min="0" placeholder="0.00">
             `;
             customSplitList.appendChild(item);
         }
@@ -1267,8 +1302,8 @@ function updateEditSplitUI() {
         const checkbox = document.createElement('div');
         checkbox.className = 'split-checkbox';
         checkbox.innerHTML = `
-            <input type="checkbox" id="editSplit_${friend.id}" value="${friend.id}" checked onchange="updateEditCustomSplitUI()">
-            <label for="editSplit_${friend.id}">${friend.name}</label>
+            <input type="checkbox" id="editSplit_${escapeHtml(friend.id)}" value="${escapeHtml(friend.id)}" checked onchange="updateEditCustomSplitUI()">
+            <label for="editSplit_${escapeHtml(friend.id)}">${escapeHtml(friend.name)}</label>
         `;
         splitAmongList.appendChild(checkbox);
     });
@@ -1287,13 +1322,13 @@ function updateEditCustomSplitUI() {
     customSplitList.innerHTML = '';
     
     trip.friends.forEach(friend => {
-        const checkbox = document.getElementById(`editSplit_${friend.id}`);
+        const checkbox = document.getElementById(`editSplit_${escapeHtml(friend.id)}`);
         if (checkbox && checkbox.checked) {
             const item = document.createElement('div');
             item.className = 'custom-split-item';
             item.innerHTML = `
-                <label>${friend.name}</label>
-                <input type="number" id="editCustom_${friend.id}" step="0.01" min="0" placeholder="0.00">
+                <label>${escapeHtml(friend.name)}</label>
+                <input type="number" id="editCustom_${escapeHtml(friend.id)}" step="0.01" min="0" placeholder="0.00">
             `;
             customSplitList.appendChild(item);
         }
@@ -1307,6 +1342,7 @@ function editExpense(expenseId) {
     const expense = trip.expenses.find(e => e.id === expenseId);
     if (!expense) return;
     
+    showModal('editExpenseModal');
     document.getElementById('editExpenseId').value = expense.id;
     document.getElementById('editExpenseDescription').value = expense.description;
     document.getElementById('editExpenseAmount').value = expense.amount;
@@ -1319,28 +1355,24 @@ function editExpense(expenseId) {
     
     if (expense.receipt) {
         const preview = document.getElementById('editReceiptPreview');
-        preview.innerHTML = `<img src="${expense.receipt}" alt="Receipt">`;
+        preview.innerHTML = '';
+        const img = document.createElement('img');
+        if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(expense.receipt)) img.src = expense.receipt;
+        img.alt = 'Receipt'; preview.appendChild(img);
         preview.classList.add('has-image');
     }
     
-    showModal('editExpenseModal');
-    
-    // Set split checkboxes
-    setTimeout(() => {
+    trip.friends.forEach(friend => {
+        const checkbox = document.getElementById(`editSplit_${friend.id}`);
+        if (checkbox) checkbox.checked = expense.splitAmong.includes(friend.id);
+    });
+    if (expense.splitType === 'custom') {
+        updateEditCustomSplitUI();
         trip.friends.forEach(friend => {
-            const checkbox = document.getElementById(`editSplit_${friend.id}`);
-            if (checkbox) {
-                checkbox.checked = expense.splitAmong.includes(friend.id);
-            }
-            if (expense.splitType === 'custom' && expense.splitAmong.includes(friend.id)) {
-                const customInput = document.getElementById(`editCustom_${friend.id}`);
-                if (customInput) {
-                    customInput.value = expense.customSplits[friend.id] || 0;
-                }
-            }
+            const input = document.getElementById(`editCustom_${friend.id}`);
+            if (input) input.value = expense.customSplits[friend.id] ?? '';
         });
-        updateEditSplitUI();
-    }, 100);
+    }
 }
 
 function deleteExpense(expenseId) {
@@ -1375,11 +1407,12 @@ function updateExpense(e) {
             splitAmong.push(friend.id);
             if (splitType === 'custom') {
                 const customInput = document.getElementById(`editCustom_${friend.id}`);
-                customSplits[friend.id] = parseFloat(customInput.value) || 0;
+                customSplits[friend.id] = parseFloat(customInput.value);
             }
         }
     });
     
+    if (!validateSplit(parseFloat(document.getElementById('editExpenseAmount').value), splitType, splitAmong, customSplits)) return;
     trip.expenses[expenseIndex] = {
         ...trip.expenses[expenseIndex],
         description: document.getElementById('editExpenseDescription').value,
@@ -1412,6 +1445,7 @@ function saveCustomCurrency(e) {
     const symbol = document.getElementById('currencySymbol').value;
     const rate = parseFloat(document.getElementById('currencyRate').value);
     
+    if (!/^[A-Z]{3,8}$/.test(code) || !Number.isFinite(rate) || rate <= 0) { alert('Enter a valid currency code and positive rate.'); return; }
     if (appState.currencies[code]) {
         alert('Currency already exists!');
         return;
@@ -1420,18 +1454,24 @@ function saveCustomCurrency(e) {
     appState.currencies[code] = { name, symbol, rate };
     saveState();
     hideModal('currencyModal');
-    renderSettings();
+    renderAll();
 }
 
 function deleteCurrency(code) {
+    if (appState.trips.some(t => t.currency === code || t.expenses.some(e => e.currency === code)) || code === appState.settings.localCurrency) {
+        alert('This currency is in use and cannot be deleted.'); return;
+    }
     if (confirm('Are you sure you want to delete this currency?')) {
         delete appState.currencies[code];
         saveState();
-        renderSettings();
+        renderAll();
     }
 }
 
 function updateExchangeRate(code, rate) {
+    if (code === 'NPR' || !Number.isFinite(Number(rate)) || Number(rate) <= 0) {
+        alert('Exchange rates must be positive; NPR is fixed at 1.'); renderExchangeRatesList(); return;
+    }
     if (appState.currencies[code]) {
         appState.currencies[code].rate = parseFloat(rate);
         saveState();
@@ -1480,6 +1520,8 @@ function exportToExcel(trip) {
             'Category': expense.category,
             'Paid By': paidBy ? paidBy.name : 'Unknown',
             'Split Type': expense.splitType,
+            'Split Among': JSON.stringify(expense.splitAmong.map(id => trip.friends.find(f => f.id === id)?.name)),
+            'Custom Splits': JSON.stringify(Object.fromEntries(expense.splitAmong.map(id => [trip.friends.find(f => f.id === id)?.name, expense.customSplits[id] ?? 0]))),
             'Notes': expense.notes || ''
         };
     });
@@ -1504,7 +1546,7 @@ function exportToExcel(trip) {
         return {
             'From': from ? from.name : 'Unknown',
             'To': to ? to.name : 'Unknown',
-            'Amount': settlement.amount,
+            'Amount': settlement.amount / appState.currencies[trip.currency].rate,
             'Currency': trip.currency
         };
     });
@@ -1530,70 +1572,63 @@ function exportToExcel(trip) {
     XLSX.writeFile(wb, `${trip.name}-expense-report-${new Date().toISOString().split('T')[0]}.xlsx`);
 }
 
+// Validate before replacing any state. IDs are restricted because older markup uses inline handlers.
+function validateBackup(data) {
+    const safeId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value) && !['__proto__', 'constructor', 'prototype'].includes(value);
+    const text = value => typeof value === 'string';
+    const money = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
+    if (!data || !Array.isArray(data.trips) || !data.currencies || !data.settings ||
+        !Array.isArray(data.categories) || !Array.isArray(data.templates)) return false;
+    if (!data.currencies.NPR || data.currencies.NPR.rate !== 1 || !data.currencies.USD) return false;
+    if (!Object.entries(data.currencies).every(([code, c]) => /^[A-Z]{3,8}$/.test(code) && c && text(c.name) && text(c.symbol) && money(c.rate) && c.rate > 0)) return false;
+    if (!data.categories.every(c => c && safeId(c.id) && text(c.name) && text(c.icon) && /^[a-zA-Z0-9 _-]+$/.test(c.icon))) return false;
+    if (!data.templates.every(t => t && safeId(t.id) && text(t.name) && money(t.amount))) return false;
+    const ids = new Set();
+    for (const trip of data.trips) {
+        if (!trip || !safeId(trip.id) || ids.has(trip.id) || !text(trip.name) || !text(trip.destination) ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(trip.startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(trip.endDate) ||
+            !data.currencies[trip.currency] || !Array.isArray(trip.friends) || !Array.isArray(trip.expenses)) return false;
+        ids.add(trip.id);
+        const friends = new Set();
+        for (const f of trip.friends) {
+            if (!f || !safeId(f.id) || friends.has(f.id) || !text(f.name) || (f.email != null && !text(f.email))) return false;
+            friends.add(f.id);
+        }
+        const expenses = new Set();
+        for (const e of trip.expenses) {
+            if (!e || !safeId(e.id) || expenses.has(e.id) || !text(e.description) || !money(e.amount) || e.amount <= 0 ||
+                !data.currencies[e.currency] || !friends.has(e.paidBy) || !safeId(e.category) ||
+                !/^\d{4}-\d{2}-\d{2}$/.test(e.date) || !['equal', 'custom'].includes(e.splitType) ||
+                !Array.isArray(e.splitAmong) || !e.splitAmong.length || new Set(e.splitAmong).size !== e.splitAmong.length ||
+                !e.splitAmong.every(id => friends.has(id)) || !e.customSplits ||
+                (e.notes != null && !text(e.notes)) || (e.receipt && (!text(e.receipt) || !/^data:image\/(png|jpeg|gif|webp);base64,/i.test(e.receipt)))) return false;
+            if (e.splitType === 'custom' && (!e.splitAmong.every(id => money(e.customSplits[id])) ||
+                Math.abs(e.splitAmong.reduce((sum, id) => sum + e.customSplits[id], 0) - e.amount) > 0.001)) return false;
+            expenses.add(e.id);
+        }
+        if (trip.settlementHistory && (!Array.isArray(trip.settlementHistory) || !trip.settlementHistory.every(p => p && friends.has(p.from) && friends.has(p.to) &&
+            (money(p.amountNPR) || (money(p.paidAmount) && data.currencies[p.currency || 'NPR']))))) return false;
+    }
+    return data.currentTripId == null || ids.has(data.currentTripId);
+}
+
 function importData(event) {
     const file = event.target.files[0];
     if (!file) return;
-    
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = e => {
         try {
-            const importedData = JSON.parse(e.target.result);
-            
-            // Merge trips - add trips that don't exist by ID
-            let importedTrips = 0;
-            let skippedTrips = 0;
-            
-            if (importedData.trips && Array.isArray(importedData.trips)) {
-                importedData.trips.forEach(importedTrip => {
-                    const existingTrip = appState.trips.find(t => t.id === importedTrip.id);
-                    if (!existingTrip) {
-                        appState.trips.push(importedTrip);
-                        importedTrips++;
-                    } else {
-                        skippedTrips++;
-                    }
-                });
-            }
-            
-            // Merge currencies if they don't exist
-            if (importedData.currencies) {
-                Object.entries(importedData.currencies).forEach(([code, currency]) => {
-                    if (!appState.currencies[code]) {
-                        appState.currencies[code] = currency;
-                    }
-                });
-            }
-            
-            // Merge categories if they don't exist
-            if (importedData.categories && Array.isArray(importedData.categories)) {
-                importedData.categories.forEach(category => {
-                    if (!appState.categories.find(c => c.id === category.id)) {
-                        appState.categories.push(category);
-                    }
-                });
-            }
-            
-            // Merge templates if they don't exist
-            if (importedData.templates && Array.isArray(importedData.templates)) {
-                importedData.templates.forEach(template => {
-                    if (!appState.templates.find(t => t.id === template.id)) {
-                        appState.templates.push(template);
-                    }
-                });
-            }
-            
-            saveState();
-            renderAll();
-            
-            let message = `Successfully imported ${importedTrips} trips!`;
-            if (skippedTrips > 0) {
-                message += ` Skipped ${skippedTrips} duplicate trips.`;
-            }
-            alert(message);
-        } catch (error) {
-            alert('Invalid file format');
-        }
+            const imported = JSON.parse(e.target.result);
+            if (!validateBackup(imported)) throw new Error('Invalid or inconsistent backup');
+            if (!confirm('Replace all current data with this backup? Export a backup first if needed.')) return;
+            appState = imported;
+            appState.currentReceipt = null;
+            appState.currentEditReceipt = null;
+            saveState(); renderAll();
+            alert('Backup restored.');
+        } catch (error) { console.error(error); alert('Invalid or inconsistent backup. No data was changed.'); }
     };
+    reader.onerror = () => alert('Could not read the backup file.');
     reader.readAsText(file);
     event.target.value = '';
 }
@@ -1601,101 +1636,59 @@ function importData(event) {
 function importFromExcel(event) {
     const file = event.target.files[0];
     if (!file) return;
-    
     const trip = getCurrentTrip();
-    if (!trip) {
-        alert('Please select a trip first');
-        event.target.value = '';
-        return;
-    }
-    
+    if (!trip) { alert('Please select a trip first'); event.target.value = ''; return; }
     const reader = new FileReader();
-    reader.onload = (e) => {
+    reader.onload = e => {
         try {
-            const data = new Uint8Array(e.target.result);
-            const workbook = XLSX.read(data, { type: 'array' });
-            
-            // Check if Expenses sheet exists
-            if (!workbook.Sheets['Expenses']) {
-                alert('Invalid Excel file. Missing Expenses sheet.');
-                return;
+            const workbook = XLSX.read(new Uint8Array(e.target.result), {type: 'array'});
+            if (!workbook.Sheets.Expenses) throw new Error('Missing Expenses sheet');
+            // Work on a copy so malformed workbooks never partially modify a trip.
+            const friends = trip.friends.map(f => ({...f}));
+            const friendRows = workbook.Sheets.Friends ? XLSX.utils.sheet_to_json(workbook.Sheets.Friends) : [];
+            for (const row of friendRows) {
+                if (typeof row.Name === 'string' && row.Name.trim() && !friends.some(f => f.name === row.Name))
+                    friends.push({id: generateId(), name: row.Name, email: String(row.Email || '')});
             }
-            
-            // Import expenses
-            const expensesSheet = workbook.Sheets['Expenses'];
-            const expensesData = XLSX.utils.sheet_to_json(expensesSheet);
-            
-            let importedCount = 0;
-            let duplicateCount = 0;
-            expensesData.forEach(row => {
-                // Find friend by name
-                const paidByFriend = trip.friends.find(f => f.name === row['Paid By']);
-                
-                if (paidByFriend && row['Description'] && row['Amount']) {
-                    // Check for duplicate expense
-                    const isDuplicate = trip.expenses.some(existing => 
-                        existing.description === row['Description'] &&
-                        existing.amount === parseFloat(row['Amount']) &&
-                        existing.date === (row['Date'] || new Date().toISOString().split('T')[0]) &&
-                        existing.paidBy === paidByFriend.id
-                    );
-                    
-                    if (!isDuplicate) {
-                        const expense = {
-                            id: generateId(),
-                            description: row['Description'],
-                            amount: parseFloat(row['Amount']) || 0,
-                            currency: row['Currency'] || trip.currency,
-                            date: row['Date'] || new Date().toISOString().split('T')[0],
-                            category: row['Category'] || 'other',
-                            paidBy: paidByFriend.id,
-                            splitType: row['Split Type'] || 'equal',
-                            splitAmong: trip.friends.map(f => f.id),
-                            customSplits: {},
-                            receipt: null,
-                            notes: row['Notes'] || ''
-                        };
-                        
-                        trip.expenses.push(expense);
-                        importedCount++;
-                    } else {
-                        duplicateCount++;
+            const rows = XLSX.utils.sheet_to_json(workbook.Sheets.Expenses);
+            const additions = [];
+            let skipped = 0, rejected = 0;
+            for (const row of rows) {
+                try {
+                    const payer = friends.find(f => f.name === row['Paid By']);
+                    if (friends.filter(f => f.name === row['Paid By']).length !== 1) throw new Error('Ambiguous payer');
+                    const amount = Number(row.Amount);
+                    const currency = row.Currency || trip.currency;
+                    const splitType = row['Split Type'] || 'equal';
+                    const date = row.Date || new Date().toISOString().split('T')[0];
+                    if (!payer || typeof row.Description !== 'string' || !row.Description.trim() || !Number.isFinite(amount) || amount <= 0 ||
+                        !appState.currencies[currency] || !['equal', 'custom'].includes(splitType) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Invalid expense');
+                    // Old equal-split spreadsheets lacked participant data; custom splits cannot be recovered safely.
+                    const names = row['Split Among'] ? JSON.parse(row['Split Among']) : (splitType === 'equal' ? friends.map(f => f.name) : null);
+                    const shares = row['Custom Splits'] ? JSON.parse(row['Custom Splits']) : {};
+                    if (!Array.isArray(names) || !names.length || new Set(names).size !== names.length) throw new Error('Invalid participants');
+                    const participants = names.map(name => friends.find(f => f.name === name));
+                    if (participants.some(f => !f) || names.some(name => friends.filter(f => f.name === name).length !== 1)) throw new Error('Unknown or ambiguous participant');
+                    if (!/^[a-zA-Z0-9_-]+$/.test(String(row.Category || 'other'))) throw new Error('Invalid category');
+                    const customSplits = {};
+                    if (splitType === 'custom') {
+                        participants.forEach(f => customSplits[f.id] = Number(shares[f.name]));
+                        if (participants.some(f => !Number.isFinite(customSplits[f.id]) || customSplits[f.id] < 0) ||
+                            Math.abs(participants.reduce((sum, f) => sum + customSplits[f.id], 0) - amount) > 0.001) throw new Error('Invalid shares');
                     }
-                }
-            });
-            
-            // Import friends if Friends sheet exists
-            if (workbook.Sheets['Friends']) {
-                const friendsSheet = workbook.Sheets['Friends'];
-                const friendsData = XLSX.utils.sheet_to_json(friendsSheet);
-                
-                friendsData.forEach(row => {
-                    if (row['Name'] && !trip.friends.find(f => f.name === row['Name'])) {
-                        const friend = {
-                            id: generateId(),
-                            name: row['Name'],
-                            email: row['Email'] || ''
-                        };
-                        trip.friends.push(friend);
-                    }
-                });
+                    if ([...trip.expenses, ...additions].some(x => x.description === row.Description && x.amount === amount && x.date === date && x.paidBy === payer.id)) { skipped++; continue; }
+                    additions.push({id: generateId(), description: row.Description, amount, currency, date,
+                        category: String(row.Category || 'other'), paidBy: payer.id, splitType,
+                        splitAmong: participants.map(f => f.id), customSplits, receipt: null, notes: String(row.Notes || '')});
+                } catch (error) { rejected++; }
             }
-            
-            saveState();
-            renderAll();
-            let message = `Successfully imported ${importedCount} expenses!`;
-            if (duplicateCount > 0) {
-                message += ` Skipped ${duplicateCount} duplicates.`;
-            }
-            alert(message);
-        } catch (error) {
-            console.error('Import error:', error);
-            alert('Error importing Excel file. Please check the format.');
-        }
+            trip.friends = friends; trip.expenses.push(...additions);
+            saveState(); renderAll();
+            alert(`Imported ${additions.length} expenses; skipped ${skipped} duplicates and rejected ${rejected} invalid rows.`);
+        } catch (error) { console.error(error); alert('Error importing Excel file. No data was changed.'); }
     };
-    
-    reader.readAsArrayBuffer(file);
-    event.target.value = '';
+    reader.onerror = () => alert('Could not read the Excel file.');
+    reader.readAsArrayBuffer(file); event.target.value = '';
 }
 
 function clearAllData() {
@@ -1707,7 +1700,8 @@ function clearAllData() {
             currencies: {
                 USD: { name: 'US Dollar', symbol: '$', rate: 133.50 },
                 INR: { name: 'Indian Rupee', symbol: '₹', rate: 1.60 },
-                NPR: { name: 'Nepali Rupee', symbol: 'रू', rate: 1 }
+                NPR: { name: 'Nepali Rupee', symbol: 'रू', rate: 1 },
+                IDR: { name: 'Indonesian Rupiah', symbol: 'Rp', rate: 0.0085 }
             },
             settings: {
                 localCurrency: 'NPR'
@@ -1724,6 +1718,8 @@ function clearAllData() {
             currentReceipt: null,
             currentEditReceipt: null
         };
+        localStorage.removeItem('tripExpenseTrackerSmartDefaults');
+        saveState();
         renderAll();
     }
 }
@@ -1758,8 +1754,8 @@ function renderCategorySummary(trip) {
         html += `
             <div class="day-summary">
                 <div class="day-summary-header">
-                    <div class="day-summary-date" style="text-transform: capitalize;">${category}</div>
-                    <div class="day-summary-total">${formatCurrency(amountInTripCurrency, trip.currency)}</div>
+                    <div class="day-summary-date" style="text-transform: capitalize;">${escapeHtml(category)}</div>
+                    <div class="day-summary-total">${escapeHtml(formatCurrency(amountInTripCurrency, trip.currency))}</div>
                 </div>
             </div>
         `;
@@ -1782,15 +1778,15 @@ function renderPersonSummary(trip) {
         html += `
             <div class="day-summary">
                 <div class="day-summary-header">
-                    <div class="day-summary-date">${person ? person.name : 'Unknown'}</div>
-                    <div class="day-summary-total">${formatCurrency(paidInTripCurrency, trip.currency)} paid</div>
+                    <div class="day-summary-date">${escapeHtml(person ? person.name : 'Unknown')}</div>
+                    <div class="day-summary-total">${escapeHtml(formatCurrency(paidInTripCurrency, trip.currency))} paid</div>
                 </div>
                 <div class="day-expenses">
                     <div class="day-expense">
-                        <span>Share: ${formatCurrency(shareInTripCurrency, trip.currency)}</span>
+                        <span>Share: ${escapeHtml(formatCurrency(shareInTripCurrency, trip.currency))}</span>
                     </div>
                     <div class="day-expense">
-                        <span>Balance: ${formatCurrency(balanceInTripCurrency, trip.currency)}</span>
+                        <span>Balance: ${escapeHtml(formatCurrency(balanceInTripCurrency, trip.currency))}</span>
                     </div>
                 </div>
             </div>
@@ -1816,7 +1812,7 @@ function calculateTripDays(trip) {
 }
 
 function calculateExpensesByCategory(trip) {
-    const categories = {};
+    const categories = Object.create(null);
     trip.expenses.forEach(expense => {
         const amount = convertToNPR(expense.amount, expense.currency);
         categories[expense.category] = (categories[expense.category] || 0) + amount;
@@ -1825,7 +1821,7 @@ function calculateExpensesByCategory(trip) {
 }
 
 function calculateExpensesByPerson(trip) {
-    const personData = {};
+    const personData = Object.create(null);
     
     trip.friends.forEach(friend => {
         personData[friend.id] = { paid: 0, share: 0 };
@@ -1861,6 +1857,13 @@ function calculateExpensesByPerson(trip) {
         }
     });
     
+    (trip.settlementHistory || []).forEach(payment => {
+        const amount = Number.isFinite(payment.amountNPR) ? payment.amountNPR : convertToNPR(payment.paidAmount || 0, payment.currency || 'NPR');
+        if (personData[payment.from] && personData[payment.to]) {
+            personData[payment.from].paid += amount;
+            personData[payment.to].paid -= amount;
+        }
+    });
     return personData;
 }
 
@@ -1873,9 +1876,9 @@ function calculateSettlements(trip) {
     
     Object.entries(personData).forEach(([personId, data]) => {
         const balance = data.paid - data.share;
-        if (balance < -0.01) {
+        if (balance < -0.000001) {
             debtors.push({ personId, amount: -balance });
-        } else if (balance > 0.01) {
+        } else if (balance > 0.000001) {
             creditors.push({ personId, amount: balance });
         }
     });
@@ -1889,7 +1892,7 @@ function calculateSettlements(trip) {
         
         const amount = Math.min(debtor.amount, creditor.amount);
         
-        if (amount > 0.01) {
+        if (amount > 0.000001) {
             settlements.push({
                 from: debtor.personId,
                 to: creditor.personId,
@@ -1900,15 +1903,15 @@ function calculateSettlements(trip) {
         debtor.amount -= amount;
         creditor.amount -= amount;
         
-        if (debtor.amount < 0.01) debtors.shift();
-        if (creditor.amount < 0.01) creditors.shift();
+        if (debtor.amount < 0.000001) debtors.shift();
+        if (creditor.amount < 0.000001) creditors.shift();
     }
     
     return settlements;
 }
 
 function groupExpensesByDay(trip) {
-    const groups = {};
+    const groups = Object.create(null);
     trip.expenses.forEach(expense => {
         if (!groups[expense.date]) {
             groups[expense.date] = [];
@@ -1936,7 +1939,7 @@ function generateId() {
 }
 
 function formatDate(dateStr) {
-    const date = new Date(dateStr);
+    const date = new Date(`${dateStr}T00:00:00`);
     return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
@@ -2053,48 +2056,19 @@ function deleteCategory(categoryId) {
 
 // Partial Settlement Functions
 function recordPartialPayment(from, to, totalAmount, currency) {
-    const amount = prompt(`Enter payment amount (max: ${formatCurrency(totalAmount, currency)}):`);
-    if (!amount) return;
-    
-    const paymentAmount = parseFloat(amount);
-    if (isNaN(paymentAmount) || paymentAmount <= 0) {
-        alert('Please enter a valid amount');
-        return;
+    const input = prompt(`Enter payment amount (max: ${formatCurrency(totalAmount, currency)}):`);
+    if (input === null) return;
+    const amount = Number(input);
+    if (!Number.isFinite(amount) || amount <= 0 || amount > Number(totalAmount.toFixed(2))) {
+        alert('Enter a positive payment no greater than the remaining balance.'); return;
     }
-    
-    if (paymentAmount > totalAmount) {
-        alert('Payment amount cannot exceed total amount');
-        return;
-    }
-    
     const trip = getCurrentTrip();
     if (!trip) return;
-    
-    if (!trip.settlementHistory) {
-        trip.settlementHistory = [];
-    }
-    
-    const existingSettlement = trip.settlementHistory.find(s => 
-        s.from === from && s.to === to && !s.completed
-    );
-    
-    if (existingSettlement) {
-        existingSettlement.paidAmount += paymentAmount;
-        existingSettlement.completed = existingSettlement.paidAmount >= totalAmount;
-    } else {
-        trip.settlementHistory.push({
-            from,
-            to,
-            totalAmount,
-            paidAmount: paymentAmount,
-            completed: paymentAmount >= totalAmount,
-            currency,
-            date: new Date().toISOString()
-        });
-    }
-    
+    const creditedAmount = Math.min(amount, totalAmount);
+    (trip.settlementHistory ||= []).push({from, to, paidAmount: creditedAmount, currency,
+        amountNPR: convertToNPR(creditedAmount, currency), date: new Date().toISOString()});
     saveState();
-    renderSettlement();
+    renderAll();
 }
 
 // PDF Export Function
@@ -2110,7 +2084,7 @@ function exportToPDF(trip) {
     doc.setFontSize(12);
     doc.text(`Destination: ${trip.destination}`, 14, 30);
     doc.text(`Dates: ${formatDate(trip.startDate)} - ${formatDate(trip.endDate)}`, 14, 38);
-    doc.text(`Total Expenses: ${formatCurrency(calculateTripTotal(trip), trip.currency)}`, 14, 46);
+    doc.text(`Total Expenses: ${formatCurrency(calculateTripTotal(trip) / appState.currencies[trip.currency].rate, trip.currency)}`, 14, 46);
     
     // Expenses table
     const tableData = trip.expenses.map(expense => {
@@ -2141,7 +2115,7 @@ function exportToPDF(trip) {
             return [
                 from ? from.name : 'Unknown',
                 to ? to.name : 'Unknown',
-                formatCurrency(s.amount, trip.currency)
+                formatCurrency(s.amount / appState.currencies[trip.currency].rate, trip.currency)
             ];
         });
         
@@ -2230,7 +2204,7 @@ function initializeKeyboardShortcuts() {
 
 
 function saveSmartDefaults() {
-    localStorage.setItem('tripExpenseTrackerSmartDefaults', JSON.stringify(smartDefaults));
+    try { localStorage.setItem('tripExpenseTrackerSmartDefaults', JSON.stringify(smartDefaults)); } catch (error) { console.error('Could not save preferences', error); }
 }
 
 function applySmartDefaults() {
@@ -2281,7 +2255,7 @@ function showExpenseSuggestions() {
     const descriptions = [...new Set(trip.expenses.map(e => e.description))];
     const matches = descriptions.filter(d => d.toLowerCase().includes(value));
     
-    datalist.innerHTML = matches.slice(0, 10).map(d => `<option value="${d}">`).join('');
+    datalist.innerHTML = matches.slice(0, 10).map(d => `<option value="${escapeHtml(d)}">`).join('');
 }
 
 // Amount Presets
@@ -2446,10 +2420,10 @@ function renderRecentExpensesQuick() {
         item.className = 'recent-expense-item';
         item.innerHTML = `
             <div class="recent-expense-info">
-                <div class="recent-expense-desc">${expense.description}</div>
-                <div class="recent-expense-meta">${formatCurrency(expense.amount, expense.currency)} • ${category ? category.name : expense.category}</div>
+                <div class="recent-expense-desc">${escapeHtml(expense.description)}</div>
+                <div class="recent-expense-meta">${escapeHtml(formatCurrency(expense.amount, expense.currency))} • ${escapeHtml(category ? category.name : expense.category)}</div>
             </div>
-            <button class="recent-expense-copy" onclick="copyRecentExpense('${expense.id}')" title="Copy this expense">
+            <button class="recent-expense-copy" onclick="copyRecentExpense('${escapeHtml(expense.id)}')" title="Copy this expense">
                 <i class="fas fa-copy"></i>
             </button>
         `;
@@ -2603,7 +2577,7 @@ function showMobileExpenseSuggestions() {
     const descriptions = [...new Set(trip.expenses.map(e => e.description))];
     const matches = descriptions.filter(d => d.toLowerCase().includes(value));
     
-    datalist.innerHTML = matches.slice(0, 10).map(d => `<option value="${d}">`).join('');
+    datalist.innerHTML = matches.slice(0, 10).map(d => `<option value="${escapeHtml(d)}">`).join('');
 }
 
 function saveMobileExpense(e) {
@@ -2651,6 +2625,7 @@ function saveMobileExpense(e) {
         notes: ''
     };
     
+    if (!validateSplit(expense.amount, expense.splitType, expense.splitAmong, expense.customSplits)) return;
     trip.expenses.push(expense);
     appState.currentReceipt = null;
     saveState();
