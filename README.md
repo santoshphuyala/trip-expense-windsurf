@@ -24,15 +24,15 @@ A beautiful and comprehensive web application for tracking and splitting trip ex
 - **Settlement Overview**: Clear view of pending settlements
 
 ### Data Management
-- **Auto-save**: All data automatically saved to browser localStorage
+- **Auto-save**: Data automatically saved to IndexedDB, with localStorage fallback if IndexedDB cannot be opened
 - **JSON Backup**: Export complete app data as JSON
-- **Excel Export**: Export trip expenses to CSV (Excel-compatible)
-- **Restore**: Import JSON backups to restore data
+- **Excel Export**: Export a trip report as XLSX (Excel-compatible)
+- **Restore**: Replace the current app data with a validated JSON backup
 - **Clear Data**: Option to clear all data and start fresh
 
 ## Getting Started
 
-1. Open `index.html` in your web browser
+1. From the repository, run `python3 -m http.server 8000` and open `http://localhost:8000` in your browser
 2. Create your first trip by clicking "New Trip"
 3. Add friends to your trip
 4. Start adding expenses!
@@ -81,7 +81,7 @@ A beautiful and comprehensive web application for tracking and splitting trip ex
 
 ### Backup & Restore
 - **Backup**: Click "Backup" in sidebar or export JSON from settings
-- **Restore**: Click "Restore" in sidebar and select your JSON file
+- **Restore**: Click "Restore" in sidebar and select your JSON file. Restoring replaces all current data; export a backup first. Inconsistent backups are rejected.
 - **Export to Excel**: Go to Summary section and click "Export Excel"
 
 ## Expense Categories
@@ -97,6 +97,8 @@ A beautiful and comprehensive web application for tracking and splitting trip ex
 
 All calculations are performed in NPR (Nepali Rupee) as the base currency. Exchange rates are used to convert foreign currencies to NPR for accurate calculations.
 
+Rates are manual, not live. Changing a rate recalculates past expenses in that currency; payments are recorded at the rate in effect when paid.
+
 Default exchange rates (can be updated in settings):
 - 1 USD = 133.50 NPR
 - 1 INR = 1.60 NPR
@@ -105,9 +107,19 @@ Default exchange rates (can be updated in settings):
 ## Technical Details
 
 - **Pure HTML/CSS/JavaScript**: No frameworks required
-- **LocalStorage**: Data persists in browser
+- **Storage**: Data persists in IndexedDB, or in localStorage if IndexedDB cannot be opened. Browser storage can be cleared or evicted; keep JSON backups.
 - **Responsive Design**: Works on desktop and mobile
 - **Modern UI**: Clean, intuitive interface with smooth animations
+
+## Development and tests
+
+No build step is required. Serve the repository over HTTP as above. Run the core regression tests with Node.js 18 or newer:
+
+```sh
+node --test tests/core.test.js
+```
+
+Excel exports contain participants and custom splits for re-import. Import matches friends by name; use unique names. Older Excel files without participant data can only be safely imported as equal splits. JSON backups are the preferred full-fidelity backup, including receipts and payment history.
 
 ## Browser Compatibility
 
@@ -127,9 +139,9 @@ Works on all modern browsers:
 
 ## Privacy
 
-- All data is stored locally in your browser
-- No data is sent to any server
-- You have full control over your data
+- Trip data is stored locally in your browser and is not intentionally uploaded by the application.
+- On page load, your browser requests fonts, icons, and JavaScript libraries from Google Fonts, cdnjs, and Flaticon. These services can receive normal request metadata such as your IP address. PDF and Excel features require the external libraries to load.
+- There is no service worker or guaranteed offline support. To reduce third-party requests and support offline use, bundle these dependencies locally.
 
 ## License
 
